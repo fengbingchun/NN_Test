@@ -208,7 +208,7 @@
 		- [face detect/align/landmarks/recognize](demo/Python/test_insightface.py)
 		- [gender/age](demo/Python/test_insightface.py)
 ## The project support platform
-- Windows10 64 bits: it can be directly build with VS2022 in windows10 64bits
+- Windows10 64 bits: it can be directly build with VS2026 in windows10 64bits
 - Linux(temporarily suspended for maintenance):
 	- DatasetToImage support cmake build(file position: prj/linux_cmake_DatasetToImage)
 	- Math support cmake build(file position: prj/linux_cmake_Math)
