@@ -183,6 +183,7 @@
 		- [image similarity algorithms](demo/Python/test_image_similarity_algorithms.py)
 		- [PyTorch model convert to OpenVINO](demo/Python/test_model_convert_pytorch_openvino.py)
 		- [TorchMetrics's usage](demo/Python/test_torchmetrics.py)
+		- [ResNet regress](demo/Python/test_resnet_regress.py)
 - PaddleOCR
 	- Installation(Anaconda)
 		```
