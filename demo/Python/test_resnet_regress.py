@@ -22,7 +22,9 @@ from torch import Tensor
 from torchvision import transforms
 from torch.utils.data import DataLoader, Dataset
 
-# Blog: https://blog.csdn.net/fengbingchun/article/details/172779533
+# Blog:
+#	https://blog.csdn.net/fengbingchun/article/details/172779533
+#	https://blog.csdn.net/fengbingchun/article/details/173139063
 
 def parse_args():
 	parser = argparse.ArgumentParser(description="modify ResNet network for regression")
@@ -46,6 +48,7 @@ def parse_args():
 	parser.add_argument("--std", type=str, default="(0.0978723341234747, 0.09788940687476859, 0.09779275245021715)", help="the standard deviation of the training set of images")
 	parser.add_argument("--model_name", type=str, help="the model generated during training or the model loaded during prediction")
 	parser.add_argument("--pretrained_model", type=str, default="", help="pretrained model loaded during training")
+	parser.add_argument("--freeze_backbone", type=int, default=0, choices=[0, 1], help="freeze backbone")
 
 	args = parser.parse_args()
 	return args
@@ -296,6 +299,20 @@ class ResNet(nn.Module):
 	def forward(self, x: Tensor) -> Tensor:
 		return self._forward_impl(x)
 
+	def freeze_backbone(self):
+		# freeze backbone, only train fc
+		for name, param in self.named_parameters():
+			if not name.startswith("fc."):
+				param.requires_grad = False # do not calculate the gradient for this parameter, and do not update this parameter via gradient descent
+
+		for param in self.fc.parameters():
+			param.requires_grad = True # automatic differentiation allows for the calculation of gradients for this parameter, which can then be updated via an optimizer
+
+	def unfreeze_backbone(self):
+		# unfreeze entire network
+		for param in self.parameters():
+			param.requires_grad = True
+
 def _get_block_layers(layer_number):
 	if layer_number == 18:
 		return BasicBlock, [2, 2, 2, 2]
@@ -336,6 +353,10 @@ def print_network_structure(layer_number, class_number, p, image_width, image_he
 	x = torch.rand(1, 3, image_height, image_width) # (n,c,h,w)
 	with torch.no_grad():
 		output = model(x) # when model(x) is executed, PyTorch automatically invokes the registered hooks
+		print(f"fc.in_features: {model.fc.in_features}")
+		print(f"fc.out_features: {model.fc.out_features}")
+		print(f"fc.weight shape: {tuple(model.fc.weight.shape)}")
+		print(f"fc.bias shape: {tuple(model.fc.bias.shape)}")
 		print(f"result output: {output}; output.shape: {output.shape}; output.type: {output.type()}")
 
 	for handle in handles:
@@ -510,16 +531,56 @@ def _draw_graph(train_losses, train_accuracies, val_losses, val_accuracies, epoc
 	plt.savefig(formatted_now+name+".png")
 	plt.show()
 
-def train(src_path, device, layer_number, class_number, p, epochs, batch_size, lr, loss_delta, patience, mean, std, threshold, pretrained_model, model_name):
+def load_pretrained_backbone(model, pretrained_model):
+	# load official PyTorch pre-trained backbone weights, for example resnet18-f37072fd.pth
+	checkpoint = torch.load(pretrained_model, map_location="cpu")
+
+	# compatible with various checkpoint formats
+	if isinstance(checkpoint, dict) and "state_dict" in checkpoint:
+		state_dict = checkpoint["state_dict"]
+	elif isinstance(checkpoint, dict) and "model" in checkpoint:
+		state_dict = checkpoint["model"]
+	else:
+		state_dict = checkpoint
+
+	# supports the "module." prefix found in checkpoints saved via DataParallel
+	state_dict = {
+		key.removeprefix("module."): value
+		for key, value in state_dict.items()
+	}
+
+	# remove the official ImageNet classification layer
+	state_dict = {
+		key: value
+		for key, value in state_dict.items()
+		if not key.startswith("fc.")
+	}
+
+	# only load Backbone
+	result = model.load_state_dict(state_dict, strict=False)
+	print(f"missing keys: {result.missing_keys}; unexpected keys: {result.unexpected_keys}")
+
+def train(src_path, device, layer_number, class_number, p, epochs, batch_size, lr, loss_delta, patience, mean, std, threshold, pretrained_model, freeze_backbone, model_name):
 	block, layers = _get_block_layers(layer_number)
 	model = ResNet(block, layers, num_classes=class_number, p=p)
 
 	if pretrained_model != "":
-		model.load_state_dict(torch.load(pretrained_model, map_location="cpu"))
+		if freeze_backbone == 0:
+			model.load_state_dict(torch.load(pretrained_model, map_location="cpu"))
+		else:
+			load_pretrained_backbone(model, pretrained_model)
+			model.freeze_backbone()
 	model.to(device)
 
-	optimizer = optim.AdamW(model.parameters(), lr=lr) # set the optimizer
+	if pretrained_model != "" and freeze_backbone == 1:
+		optimizer = optim.AdamW(filter(lambda p: p.requires_grad, model.parameters()), lr=lr) # optimizer only manages the parameters that need to be updated
+	else:
+		optimizer = optim.AdamW(model.parameters(), lr=lr) # set the optimizer
 	criterion = nn.HuberLoss(delta=loss_delta) # set the loss
+
+	# check the frozen status of each module
+	# for name, param in model.named_parameters():
+	# 	print(f"{name}: requires_grad={param.requires_grad}")
 
 	train_dataset_num, val_dataset_num, train_loader, val_loader = _load_dataset(src_path, mean, std, batch_size)
 
@@ -550,6 +611,11 @@ def train(src_path, device, layer_number, class_number, p, epochs, batch_size, l
 			labels_dst = []
 
 			model.train() # set to training mode
+			if pretrained_model != "" and freeze_backbone == 1:
+				model.eval() # freeze the running state of BatchNorm in the backbone
+				# keep Dropout in the regression head in training mode
+				model.dropout.train()
+				model.fc.train()
 			for _, (inputs, labels) in enumerate(train_loader):
 				inputs = inputs.to(device)
 				labels = labels.to(device, dtype=torch.float).view(-1,1)
@@ -783,7 +849,7 @@ if __name__ == "__main__":
 	elif args.task == "split_dataset":
 		split_dataset(args.src_path, args.csv_file, args.split_ratio, args.dst_path)
 	elif args.task == "train":
-		train(args.src_path, device, args.layer_number, args.class_number, args.p, args.epochs, args.batch_size, args.lr, args.loss_delta, args.patience, args.mean, args.std, args.threshold, args.pretrained_model, args.model_name)
+		train(args.src_path, device, args.layer_number, args.class_number, args.p, args.epochs, args.batch_size, args.lr, args.loss_delta, args.patience, args.mean, args.std, args.threshold, args.pretrained_model, args.freeze_backbone, args.model_name)
 	elif args.task == "predict":
 		predict(args.src_path, device, args.model_name, args.layer_number, args.class_number, args.mean, args.std, args.threshold, args.csv_file)
 

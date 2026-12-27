@@ -141,7 +141,7 @@
 		# cpu
 		conda create --name ultralytics-env python=3.10 -y
 		conda activate ultralytics-env
-		pip install ultralytics==8.4.56
+		pip install ultralytics==8.4.142
 		pip install colorama
 		pip install openvino==2026.0.0 # keep the same version as libopenvino
 		pip install nncf==2.8.0 # openvino INT8 need
@@ -155,7 +155,7 @@
 		conda create --name ultralytics-env-cuda python=3.10 -y
 		conda activate ultralytics-env-cuda
 		conda install pytorch==2.2.2 torchvision==0.17.2 torchaudio==2.2.2 pytorch-cuda=11.8 -c pytorch -c nvidia
-		pip install ultralytics==8.4.56
+		pip install ultralytics==8.4.142
 		pip install colorama
 		pip install openvino==2026.0.0 # keep the same version as libopenvino
 		pip install nncf==2.8.0 # openvino INT8 need
@@ -184,6 +184,7 @@
 		- [PyTorch model convert to OpenVINO](demo/Python/test_model_convert_pytorch_openvino.py)
 		- [TorchMetrics's usage](demo/Python/test_torchmetrics.py)
 		- [ResNet regress](demo/Python/test_resnet_regress.py)
+		- [ResNet regress Freeze Backbone](demo/Python/test_resnet_regress.py)
 - PaddleOCR
 	- Installation(Anaconda)
 		```
